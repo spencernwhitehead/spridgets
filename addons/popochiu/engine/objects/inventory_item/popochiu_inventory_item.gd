@@ -30,13 +30,17 @@ signal unselected
 
 
 ## The number of this item the player currently owns. Use this property to check ownership and
-## stack sizes.
-var quantity_owned := 0
-# @deprecated: Use [member quantity_owned] instead. Kept for backward compatibility
-#
+## stack sizes. Other characters store their own quantity in
+## [member PopochiuCharacter.inventory].
+var quantity_owned: int:
+	get:
+		var player := PopochiuUtils.c.player
+		return player.get_item_quantity(script_name) if is_instance_valid(player) else 0
+## @deprecated Available in 2.2 - Will be removed in 2.3. Use [member quantity_owned] instead. Kept
+## for backward compatibility.
 ## Reading returns [code]true[/code] if [member quantity_owned] is greater than [code]0[/code].[br]
-## Setting [code]true[/code] ensures [member quantity_owned] is at least [code]1[/code].[br]
-## Setting [code]false[/code] sets [member quantity_owned] to [code]0[/code].[br]
+## Setting [code]true[/code] adds one unit to the player's inventory and setting [code]false[/code]
+## clears the player's stack.[br]
 ## [b]Warning:[/b] Unlike [method add] and [method remove], this setter does not emit inventory
 ## signals and does not update the inventory GUI. Use [method add] and [method remove] instead.
 var in_inventory: bool :
@@ -98,8 +102,8 @@ func _on_discard() -> void:
 	pass
 
 
-## Called when [member quantity_owned] changes due to stacking or partial removal — i.e., when
-## the item slot stays in the inventory but the count changes.[br]
+## Called when this item's quantity changes in an inventory due to stacking or partial removal —
+## i.e., when the item slot stays in the inventory but the count changes.[br]
 ## Override this to react to quantity changes (e.g. play a different sound for 1 vs. many coins).
 func _on_quantity_changed(_old_qty: int, _new_qty: int) -> void:
 	pass
@@ -234,30 +238,6 @@ func queue_replace(new_item: PopochiuInventoryItem, character: PopochiuCharacter
 ## [/codeblock]
 func replace(new_item: PopochiuInventoryItem, character: PopochiuCharacter = null) -> void:
 	await PopochiuUtils.i.replace_item(self, new_item, character)
-
-
-# @deprecated Available in 2.1 - Will be removed in 2.2.
-#
-## Use [method queue_remove] instead.
-##
-## [i]This method is intended to be used inside a [method Popochiu.queue] of instructions.[/i]
-func queue_discard(quantity: int = 0) -> Callable:
-	return func (): await discard(quantity)
-
-
-# @deprecated Available in 2.1 - Will be removed in 2.2.
-#
-## Use [method remove] instead. Calls [method _on_discard] and emits
-## [signal PopochiuIInventory.item_discarded] before delegating to [method remove].
-func discard(quantity: int = 0) -> void:
-	PopochiuUtils.print_warning(
-		"discard() is deprecated and will be removed in Popochiu 2.2."
-		+ " Use remove() instead."
-	)
-	_on_discard()
-	PopochiuUtils.i.item_discarded.emit(self)
-	
-	await remove(quantity)
 
 
 ## Makes this item the current active item (the cursor will look like the item's texture).
@@ -398,9 +378,9 @@ func _toggle_description(is_hover: bool) -> void:
 
 
 func _on_gui_input(event: InputEvent) -> void: 
-	if not PopochiuUtils.is_click_or_touch_pressed(event): return
+	if not PopochiuUtils.is_click_pressed(event): return
 	
-	var event_index := PopochiuUtils.get_click_or_touch_index(event)
+	var event_index := PopochiuUtils.get_click_button_index(event)
 	
 	# Fix #224 Clean E.clicked when an inventory item is clicked to ensure that the event is not
 	# mishandled by the GUI

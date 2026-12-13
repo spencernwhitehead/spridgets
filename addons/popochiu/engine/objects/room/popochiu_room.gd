@@ -92,13 +92,23 @@ func _ready():
 	PopochiuUtils.r.room_readied(self)
 
 
-func _unhandled_input(event: InputEvent):
+func _unhandled_input(event: InputEvent) -> void:
 	if (
-		not PopochiuUtils.get_click_or_touch_index(event) in [
+		not PopochiuUtils.get_click_button_index(event) in [
 			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT
 		]
-		or (not event is InputEventScreenTouch and PopochiuUtils.e.hovered)
+		or PopochiuUtils.e.hovered
 	):
+		return
+
+	# Fix #613
+	# Touch taps and clicks that land right after a pointer jump reach the room before physics
+	# picking has updated the hovered object, so a click on a clickable looks like a ground click.
+	# Wait for the picking pass: otherwise the character walks and the GUI resets the selected
+	# verb to "Walk to". `physics_frame` is emitted before picking, so one frame is not enough.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if PopochiuUtils.e.hovered:
 		return
 
 	# Fix #224 Item should be removed only if the click was done anywhere in the room when the
@@ -280,6 +290,9 @@ func clean_characters() -> void:
 			c.remove_child(character_child)
 			_characters_children[c.script_name].append(character_child)
 
+		# Detach immediately so the rest of the frame doesn't see this editor-placed copy as a
+		# character still in the room. #552 (a lingering copy made add_character() be skipped).
+		$Characters.remove_child(c)
 		c.queue_free()
 
 

@@ -159,7 +159,8 @@ const BLOCKING_REGION_PULLBACK = 2.0
 @export var dialog_pos: Vector2
 ## Offset from the character's dialog_pos. Added to the normal dialog position.
 var dialog_pos_offset: Vector2 = Vector2.ZERO
-## Absolute world coordinates for dialog position. Overrides dialog_pos entirely when not set.
+## Position that replaces the character's dialog_pos entirely when not set.
+## Expressed in the character's local space, like [member dialog_pos].
 ## By convention `Vector2.INF` means "unset" (instead of using Vector2.ZERO which is a valid position).
 var dialog_pos_override: Vector2 = Vector2.INF
 ## The root name for idle animations. Directional suffixes will be added automatically.
@@ -210,10 +211,10 @@ var current_animation: String: get = get_current_animation
 ## [member walk_speed_override] if active) with the perspective scale factor from the current
 ## [PopochiuRegion]. Read-only.
 var current_walk_speed: float: get = get_current_walk_speed
-## Dictionary containing this character's inventory items. The key is the item's
-## [member PopochiuInventoryItem.script_name] and the value is the [PopochiuInventoryItem]
-## instance. Use the methods in [PopochiuIInventory] (singleton [b]I[/b]) or the convenience
-## methods on this character to manage inventory.
+## Dictionary containing this character's inventory. The key is the item's
+## [member PopochiuInventoryItem.script_name] and the value is a [PopochiuInventoryEntry] with the
+## item and the quantity this character owns. Use the methods in [PopochiuIInventory] (singleton
+## [b]I[/b]) or the convenience methods on this character to manage inventory.
 var inventory: Dictionary = {}
 ## Opacity of the character. Range: [code]0.0[/code] (fully transparent) to [code]1.0[/code] (fully opaque).
 ## Setting this value will modulate the alpha channel of the [b]$Sprite2D[/b] child.
@@ -473,6 +474,10 @@ func queue_idle() -> Callable:
 ## Puts the character in idle state, playing its idle animation and flipping the sprite
 ## based on [member flips_when].
 func idle() -> void:
+	# Outside the tree get_tree() is null, so any await here would crash. See #552.
+	if not is_inside_tree():
+		return
+
 	if PopochiuUtils.e.cutscene_skipped:
 		await get_tree().process_frame
 		return
@@ -549,6 +554,11 @@ func queue_stop_walking() -> Callable:
 
 ## Stops the character's movement and emits [signal stopped_walk].
 func stop_walking() -> void:
+	# Outside the tree get_tree() is null, so emitting stopped_walk and awaiting would crash.
+	# See #552.
+	if not is_inside_tree():
+		return
+
 	is_moving = false
 
 	stopped_walk.emit()
@@ -671,6 +681,10 @@ func queue_face_clicked() -> Callable:
 ## Makes the character face the last clicked [PopochiuClickable] stored in
 ## [member Popochiu.clicked].
 func face_clicked() -> void:
+	if not is_instance_valid(PopochiuUtils.e.clicked):
+		await get_tree().process_frame
+		return
+
 	var global_lap = PopochiuUtils.e.clicked.to_global(PopochiuUtils.e.clicked.look_at_point)
 
 	_flip_left_right(
@@ -806,6 +820,10 @@ func queue_walk_to_clicked(offset := Vector2.ZERO) -> Callable:
 ## You can set an [param offset] relative to the target position.[br]
 ## If the user clicks elsewhere during the walk, the action is cancelled.
 func walk_to_clicked(offset := Vector2.ZERO) -> void:
+	if not is_instance_valid(PopochiuUtils.e.clicked):
+		await get_tree().process_frame
+		return
+
 	var clicked_id: String = PopochiuUtils.e.clicked.script_name
 
 	if PopochiuUtils.e.clicked == _last_reached_clickable:
@@ -1221,17 +1239,21 @@ func get_dialog_pos() -> float:
 
 
 ## Returns the actual dialog position considering offset, override, and locked state.
-## Always returns position relative to the character.
+## Always returns position relative to the character, in the space of its parent node, so it can
+## be added to [member Node2D.global_position] as is. The character's [member Node2D.scale] is
+## applied to it, because the anchor sits on the sprite: when a [PopochiuRegion] scales the
+## character, the dialog follows it instead of drifting away.
 func get_actual_dialog_pos() -> Vector2:
+	# Fixes #534 (Dialog position wrong when using area based character scaling)
 	if _is_dialog_pos_locked:
-		# Convert locked global position back to local coordinates
-		return to_local(_locked_dialog_pos)
+		# The locked position is a world coordinate: keep it in place, ignoring the current scale.
+		return _locked_dialog_pos - global_position
 
 	if dialog_pos_override != Vector2.INF:
-		return dialog_pos_override
+		return dialog_pos_override * scale
 
 	# If override is unset (Vector2.INF), return base pos + offset
-	return dialog_pos + dialog_pos_offset
+	return (dialog_pos + dialog_pos_offset) * scale
 
 
 ## Resets the walk speed override to [code]0.0[/code] (inactive), making the character move at
@@ -1260,15 +1282,8 @@ func reset_dialog_pos_override() -> void:
 
 ## Locks the dialog position at the current calculated global position.
 func lock_dialog_pos() -> void:
-	# Calculate current position without using locked state. Respect INF as "unset".
-	var current_pos: Vector2
-	if dialog_pos_override != Vector2.INF:
-		current_pos = dialog_pos_override
-	else:
-		current_pos = dialog_pos + dialog_pos_offset
-
-	# Store as global coordinates
-	_locked_dialog_pos = to_global(current_pos)
+	# Freeze the exact point the GUI renders, i.e. the character position plus the dialog offset.
+	_locked_dialog_pos = global_position + get_actual_dialog_pos()
 	_is_dialog_pos_locked = true
 
 
@@ -1399,14 +1414,15 @@ func has_inventory_item(item_name: String) -> bool:
 ## Returns the [PopochiuInventoryItem] instance for [param item_name] from this character's
 ## inventory, or [code]null[/code] if not found.
 func get_inventory_item(item_name: String) -> PopochiuInventoryItem:
-	return inventory.get(item_name, null) as PopochiuInventoryItem
+	var entry := inventory.get(item_name, null) as PopochiuInventoryEntry
+	return entry.item if entry else null
 
 
 ## Returns the quantity of [param item_name] owned by this character.
 ## Returns [code]0[/code] if the item is not in the inventory.
-func get_inventory_quantity(item_name: String) -> int:
-	var item: PopochiuInventoryItem = get_inventory_item(item_name)
-	return item.quantity_owned if is_instance_valid(item) else 0
+func get_item_quantity(item_name: String) -> int:
+	var entry := inventory.get(item_name, null) as PopochiuInventoryEntry
+	return entry.quantity if entry else 0
 
 
 ## Returns [code]true[/code] if this character's inventory has reached the limit configured in
@@ -1894,6 +1910,7 @@ func _update_navigation_path(character: PopochiuCharacter, start_position: Vecto
 	var current_room = PopochiuUtils.r.current
 	if not current_room:
 		PopochiuUtils.print_error("No current room found for character navigation")
+		_clear_navigation_path.call_deferred()
 		return
 
 	# Get navigation path from room, passing both flags
@@ -1905,6 +1922,13 @@ func _update_navigation_path(character: PopochiuCharacter, start_position: Vecto
 	)
 
 	if _navigation_path.is_empty():
+		PopochiuUtils.print_warning(
+			"Character '%s' found no path to %s. Is a walkable area active and drawn?" %
+			[script_name, end_position]
+		)
+		# Fixes #634: walk() awaits movement_ended right after emitting started_walk_to, which runs
+		# this handler synchronously. Deferring ends the movement once walk() is awaiting it.
+		_clear_navigation_path.call_deferred()
 		return
 
 	# If the path is not empty it has at least two points: the start and the end.

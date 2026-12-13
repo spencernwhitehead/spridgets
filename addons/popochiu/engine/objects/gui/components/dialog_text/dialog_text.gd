@@ -8,7 +8,7 @@ extends Control
 signal animation_finished
 signal text_show_started
 signal text_show_finished
-signal waiting_input
+signal waiting_input 
 
 const DFLT_SIZE := "dflt_size"
 const DFLT_POSITION := "dflt_position"
@@ -58,7 +58,7 @@ func _ready() -> void:
 
 func _input(event: InputEvent) -> void:
 	if (
-		not PopochiuUtils.get_click_or_touch_index(event) in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]
+		not PopochiuUtils.get_click_button_index(event) in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]
 		or modulate.a == 0.0
 	):
 		return
@@ -237,7 +237,7 @@ func _append_text(msg: String, _props: Dictionary) -> void:
 
 func _wait_input() -> void:
 	_is_waiting_input = true
-	waiting_input.emit()
+	waiting_input.emit() 
 	
 	if is_instance_valid(tween) and tween.finished.is_connected(_wait_input):
 		tween.finished.disconnect(_wait_input)
